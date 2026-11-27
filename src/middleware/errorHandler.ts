@@ -1,58 +1,96 @@
 
-import type { NextFunction, Request, Response } from "express";
+import type { Request, Response, NextFunction } from "express";
 import mongoose from "mongoose";
-import { z } from 'zod';  // Import Zod for error type checking
+import { z } from "zod";
+
+interface CustomError extends Error {
+  statusCode?: number;
+  status?: number;
+}
+
+interface MongoDuplicateKeyError extends Error {
+  code: number;
+  keyValue?: Record<string, unknown>;
+}
 
 export const errorHandler = (
-    err: any,
-    req: any,
-    res: any,
-    next: any
+  err: unknown,
+  _req: Request,
+  res: Response,
+  _next: NextFunction
 ): void => {
+  let statusCode = 500;
+  let message = "Internal Server Error";
 
+  // Handle custom application errors
+  if (err instanceof Error) {
+    const customError = err as CustomError;
 
+    statusCode =
+      customError.statusCode ?? customError.status ?? 500;
 
-    let statusCode = err.status || 500;
-    let message = err.message || "Internal Server Error";
+    message = err.message || "Internal Server Error";
+  }
 
-    // Handle Mongoose validation errors
-    if (err instanceof mongoose.Error.ValidationError) {
-        statusCode = 400;
-        message = Object.values(err.errors)
-            .map((error) => `${error.path} is required.`)
-            .join(", ");
-    }
+  // Handle Mongoose validation errors
+  if (err instanceof mongoose.Error.ValidationError) {
+    statusCode = 400;
 
-    // Handle Mongoose cast errors (e.g., invalid ObjectId format)
-    else if (err instanceof mongoose.Error.CastError) {
-        statusCode = 400;
-        message = `Invalid ${err.path}: ${err.value}`;
-    }
+    message = Object.values(err.errors)
+      .map((error) => `${error.path}: ${error.message}`)
+      .join(", ");
+  }
 
-    // Handle MongoDB duplicate key errors (e.g., unique constraint violations)
-    else if (err.code === 11000) {
-        statusCode = 400;
-        const field: any = Object.keys(err.keyValue)[0];
-        message = `Duplicate value for '${field}': ${err.keyValue[field]}`;
-    }
+  // Handle Mongoose cast errors
+  else if (err instanceof mongoose.Error.CastError) {
+    statusCode = 400;
+    message = `Invalid ${err.path}: ${String(err.value)}`;
+  }
 
-    // Handle Zod validation errors
-    else if (err) {
-        statusCode = 400;
-        message = err.errors
-            .map((e: any) => `${e.path.join(' > ')}: ${e.message}`)  // Format Zod errors
-            .join(", ");
-    }
-    if (statusCode == 500) {
-        console.log(err)
-    } else {
+  // Handle MongoDB duplicate key errors
+  else if (
+    err instanceof Error &&
+    "code" in err &&
+    err.code === 11000
+  ) {
+    statusCode = 409;
 
-        console.error(`\x1b[31m${message}\x1b[0m`);
-    }
+    const duplicateError = err as MongoDuplicateKeyError;
 
-    // Send error response
-    res.status(statusCode).json({
-        success: false,
-        message,
-    });
+    const field = duplicateError.keyValue
+      ? Object.keys(duplicateError.keyValue)[0]
+      : undefined;
+
+    message = field
+      ? `Duplicate value for '${field}'.`
+      : "Duplicate value already exists.";
+  }
+
+  // Handle Zod validation errors (Zod v3 and v4)
+  else if (err instanceof z.ZodError) {
+    statusCode = 400;
+
+    message = err.issues
+      .map((issue) => {
+        const path = issue.path.join(" > ") || "Input";
+        return `${path}: ${issue.message}`;
+      })
+      .join(", ");
+  }
+
+  // Log errors
+  if (statusCode >= 500) {
+    console.error("Internal Server Error:", err);
+  } else {
+    console.error(`\x1b[31m${message}\x1b[0m`);
+  }
+
+  // Send error response
+  res.status(statusCode).json({
+    success: false,
+    message:
+      statusCode >= 500
+        ? "Internal Server Error"
+        : message,
+  });
 };
