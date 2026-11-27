@@ -38,6 +38,14 @@ app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use(morgan("dev"));
 
+// Root & Health Check for Cloud Hosting (Render, Railway, etc.)
+app.get("/", (_req, res) => {
+  res.status(200).json({ status: "ok", message: "CRM Server is running" });
+});
+app.get("/health", (_req, res) => {
+  res.status(200).json({ status: "ok", timestamp: new Date().toISOString() });
+});
+
 const version = API_VERSION || "v1";
 const apiPrefix = "api";
 
